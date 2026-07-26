@@ -7,6 +7,7 @@ import {
   chooseSelectedPane,
   chooseSelectedPaneForActiveWorkspace,
   displayTabLabel,
+  isMetadataOnlyEventData,
   paneTitle,
   sortPanesForPicker,
 } from "./state";
@@ -244,6 +245,17 @@ describe("sortPanesForPicker", () => {
 });
 
 describe("paneTitle", () => {
+  it("uses the stripped terminal title before cwd fallbacks", () => {
+    expect(
+      paneTitle({
+        ...pane("1-1"),
+        terminal_title: "\u001b]0;Codex Review\u0007",
+        terminal_title_stripped: "Codex Review",
+        foreground_cwd: "/home/kevin/worktrees/herdr",
+      }),
+    ).toBe("Codex Review");
+  });
+
   it("uses cwd basename before falling back to a generic terminal title", () => {
     expect(paneTitle({ ...pane("1-1"), foreground_cwd: "/home/kevin/worktrees/herdr" })).toBe(
       "herdr",
@@ -294,5 +306,23 @@ describe("rename clear heuristics", () => {
     expect(canClearWorkspaceName({ ...workspace("herdr-web"), can_clear_name: false }, panes)).toBe(
       false,
     );
+  });
+});
+
+describe("isMetadataOnlyEventData", () => {
+  it("matches pane.updated and workspace.metadata_updated payloads", () => {
+    expect(isMetadataOnlyEventData(JSON.stringify({ event: "pane.updated", data: {} }))).toBe(true);
+    expect(
+      isMetadataOnlyEventData(JSON.stringify({ event: "workspace.metadata_updated", data: {} })),
+    ).toBe(true);
+  });
+
+  it("rejects structural events, invalid JSON, and non-string payloads", () => {
+    expect(isMetadataOnlyEventData(JSON.stringify({ event: "pane.created", data: {} }))).toBe(
+      false,
+    );
+    expect(isMetadataOnlyEventData("not json")).toBe(false);
+    expect(isMetadataOnlyEventData(JSON.stringify("pane.updated"))).toBe(false);
+    expect(isMetadataOnlyEventData(new Blob())).toBe(false);
   });
 });

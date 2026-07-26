@@ -157,6 +157,7 @@ import {
   displayTabLabel,
   isAttention,
   isLoud,
+  isMetadataOnlyEventData,
   paneMeta,
   paneTitle,
   sortPanesForTab,
@@ -3747,6 +3748,7 @@ export function App() {
 }
 
 const SNAPSHOT_REFRESH_INTERVAL_MS = 10000;
+const METADATA_EVENT_REFRESH_DELAY_MS = 1000;
 const NOTES_REFRESH_INTERVAL_MS = 15000;
 const MAX_PENDING_CREATED_PANE_NOTES = 32;
 const NOTE_DRAFT_STORAGE_PREFIX = "herdr-web:note-draft:v1:";
@@ -3905,7 +3907,23 @@ export function BridgeConnectionController({
       interval = window.setInterval(refresh, SNAPSHOT_REFRESH_INTERVAL_MS);
     }, SNAPSHOT_REFRESH_INTERVAL_MS + refreshOffset);
 
-    const events = openEventsSocket(wsUrlRef.current, "/ws/events", refresh);
+    let metadataRefreshTimer: number | null = null;
+    const scheduleMetadataRefresh = () => {
+      if (metadataRefreshTimer !== null) {
+        return;
+      }
+      metadataRefreshTimer = window.setTimeout(() => {
+        metadataRefreshTimer = null;
+        refresh();
+      }, METADATA_EVENT_REFRESH_DELAY_MS);
+    };
+    const events = openEventsSocket(wsUrlRef.current, "/ws/events", (event) => {
+      if (isMetadataOnlyEventData(event.data)) {
+        scheduleMetadataRefresh();
+      } else {
+        refresh();
+      }
+    });
     const activity = openEventsSocket(
       wsUrlRef.current,
       "/ws/activity",
@@ -3985,6 +4003,9 @@ export function BridgeConnectionController({
       events?.close();
       activity?.close();
       uiEvents?.close();
+      if (metadataRefreshTimer !== null) {
+        window.clearTimeout(metadataRefreshTimer);
+      }
       if (intervalStartTimer !== null) {
         window.clearTimeout(intervalStartTimer);
       }

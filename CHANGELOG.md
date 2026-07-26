@@ -15,12 +15,21 @@
 
 - Extended the bridge's explicit origin allow-list to accept exactly `capacitor://localhost` for
   the iOS shell while preserving the independent bridge `Host` policy.
-- Improved shared mobile layouts for iOS safe areas and added accessible terminal screen text and
-  VoiceOver labels and keyboard behavior for terminal controls, dialogs, and action menus.
 - Hardened bridge origin parsing: `--allow-origin` and `--allow-connect-origin` values are no
   longer whitespace-trimmed, and origins with control characters, invalid ports, or non-DNS
   hostnames are now rejected at startup instead of silently accepted; `--allow-connect-origin`
   additionally accepts only `http`/`https` origins.
+- Improved shared mobile layouts for iOS safe areas and added accessible terminal screen text and
+  VoiceOver labels and keyboard behavior for terminal controls, dialogs, and action menus.
+- Refreshed the vendored Herdr compatibility baseline to `v0.7.5` and expanded runtime support to
+  protocols `16`–`17` (Herdr `v0.7.2` through `v0.7.5`). Protocol `17` changes private API schemas;
+  the upstream terminal wire body is unchanged apart from its protocol version constant.
+- Kept argv/env launcher presets compatible across both supported protocols by using
+  `layout.apply` for command and agent launches instead of the version-specific `agent.start`
+  request shape.
+- Subscribed browsers to the new workspace metadata and pane update events only on protocol `17`,
+  coalescing their snapshot refreshes and keeping them out of the activity resubscribe path, while
+  preserving optional legacy `custom_status` data from protocol-`16` live activity events.
 
 ### Fixed
 

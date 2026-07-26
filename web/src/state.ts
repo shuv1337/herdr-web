@@ -67,6 +67,8 @@ export function paneTitle(pane: PaneInfo) {
     pane.title ||
     pane.display_agent ||
     pane.agent ||
+    pane.terminal_title_stripped ||
+    pane.terminal_title ||
     basename(pane.foreground_cwd || pane.cwd) ||
     "Terminal"
   );
@@ -196,6 +198,27 @@ export function aggregateStatus(panes: PaneInfo[]): AgentStatus {
     }
   }
   return "unknown";
+}
+
+/**
+ * Protocol-17 metadata-only events (terminal titles, tokens) can fire once per
+ * shell prompt per pane; callers coalesce their snapshot refreshes instead of
+ * refetching per event.
+ */
+export function isMetadataOnlyEventData(data: unknown): boolean {
+  if (typeof data !== "string") {
+    return false;
+  }
+  try {
+    const parsed: unknown = JSON.parse(data);
+    if (parsed === null || typeof parsed !== "object") {
+      return false;
+    }
+    const event = (parsed as { event?: unknown }).event;
+    return event === "pane.updated" || event === "workspace.metadata_updated";
+  } catch {
+    return false;
+  }
 }
 
 export function basename(path?: string) {

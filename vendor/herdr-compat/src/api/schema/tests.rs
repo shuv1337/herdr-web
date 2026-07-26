@@ -19,6 +19,92 @@ fn request_uses_dot_method_names() {
 }
 
 #[test]
+fn agent_start_and_prompt_requests_match_protocol_17() {
+    let start = Request {
+        id: "start".into(),
+        method: Method::AgentStart(AgentStartParams {
+            name: "reviewer".into(),
+            kind: "pi".into(),
+            pane_id: "w1:p2".into(),
+            args: vec!["--no-session".into()],
+            timeout_ms: Some(30_000),
+        }),
+    };
+    let start_json = serde_json::to_value(&start).unwrap();
+    assert_eq!(start_json["method"], "agent.start");
+    assert_eq!(start_json["params"]["pane_id"], "w1:p2");
+    assert_eq!(
+        serde_json::from_value::<Request>(start_json).unwrap(),
+        start
+    );
+
+    let prompt = Request {
+        id: "prompt".into(),
+        method: Method::AgentPrompt(AgentPromptParams {
+            target: "reviewer".into(),
+            text: "review this".into(),
+            wait: Some(AgentPromptWaitOptions {
+                until: vec![AgentStatus::Idle, AgentStatus::Done],
+                timeout_ms: Some(120_000),
+            }),
+        }),
+    };
+    let prompt_json = serde_json::to_value(&prompt).unwrap();
+    assert_eq!(prompt_json["method"], "agent.prompt");
+    assert_eq!(
+        prompt_json["params"]["wait"]["until"],
+        serde_json::json!(["idle", "done"])
+    );
+    assert_eq!(
+        serde_json::from_value::<Request>(prompt_json).unwrap(),
+        prompt
+    );
+}
+
+#[test]
+fn agent_view_requests_match_protocol_17() {
+    let set_json = serde_json::json!({
+        "id": "view-set",
+        "method": "agent.view.set",
+        "params": {
+            "source": "example.views",
+            "label": "current + attention",
+            "filter": {
+                "op": "any",
+                "filters": [
+                    {
+                        "op": "eq",
+                        "field": "workspace_id",
+                        "value": {"context": "current_workspace_id"}
+                    },
+                    {
+                        "op": "in",
+                        "field": "status",
+                        "values": ["blocked", "done"]
+                    }
+                ]
+            },
+            "sort": [
+                {"field": "attention", "order": "desc"},
+                {"field": "state_change_seq", "order": "desc"}
+            ]
+        }
+    });
+    let request: Request = serde_json::from_value(set_json.clone()).unwrap();
+    assert!(matches!(request.method, Method::AgentViewSet(_)));
+    assert_eq!(serde_json::to_value(request).unwrap(), set_json);
+
+    let clear_json = serde_json::json!({
+        "id": "view-clear",
+        "method": "agent.view.clear",
+        "params": {"source": "example.views"}
+    });
+    let request: Request = serde_json::from_value(clear_json.clone()).unwrap();
+    assert!(matches!(request.method, Method::AgentViewClear(_)));
+    assert_eq!(serde_json::to_value(request).unwrap(), clear_json);
+}
+
+#[test]
 fn ping_request_json_fixture_matches_reviewed_snapshot() {
     let request = Request {
         id: "api-client:status".into(),
@@ -40,8 +126,8 @@ fn pong_response_json_fixture_matches_reviewed_snapshot() {
     let response = SuccessResponse {
         id: "api-client:status".into(),
         result: ResponseResult::Pong {
-            version: "0.7.0".into(),
-            protocol: 16,
+            version: "0.7.5".into(),
+            protocol: 17,
             capabilities: Some(ServerCapabilities {
                 live_handoff: true,
                 detached_server_daemon: true,
@@ -55,8 +141,8 @@ fn pong_response_json_fixture_matches_reviewed_snapshot() {
             "id": "api-client:status",
             "result": {
                 "type": "pong",
-                "version": "0.7.0",
-                "protocol": 16,
+                "version": "0.7.5",
+                "protocol": 17,
                 "capabilities": {
                     "live_handoff": true,
                     "detached_server_daemon": true
@@ -450,8 +536,8 @@ fn session_snapshot_request_and_response_round_trip() {
         id: "req_snapshot".into(),
         result: ResponseResult::SessionSnapshot {
             snapshot: Box::new(SessionSnapshot {
-                version: "0.7.2".into(),
-                protocol: 16,
+                version: "0.7.5".into(),
+                protocol: 17,
                 focused_workspace_id: Some("w_1".into()),
                 focused_tab_id: Some("t_1".into()),
                 focused_pane_id: Some("p_1".into()),
@@ -464,6 +550,7 @@ fn session_snapshot_request_and_response_round_trip() {
                     tab_count: 1,
                     active_tab_id: "t_1".into(),
                     agent_status: AgentStatus::Working,
+                    tokens: HashMap::from([("project".into(), "herdr".into())]),
                     worktree: None,
                 }],
                 tabs: vec![TabInfo {
@@ -486,10 +573,12 @@ fn session_snapshot_request_and_response_round_trip() {
                     label: Some("Review".into()),
                     agent: Some("codex".into()),
                     title: Some("Codex".into()),
+                    terminal_title: Some("Codex — Review".into()),
+                    terminal_title_stripped: Some("Codex - Review".into()),
                     display_agent: Some("Codex".into()),
                     agent_status: AgentStatus::Working,
-                    custom_status: Some("reviewing".into()),
                     state_labels: HashMap::from([("phase".into(), "review".into())]),
+                    tokens: HashMap::from([("issue".into(), "HERDR-75".into())]),
                     agent_session: None,
                     scroll: Some(PaneScrollInfo {
                         offset_from_bottom: 4,
@@ -536,16 +625,21 @@ fn session_snapshot_request_and_response_round_trip() {
                     name: Some("codex".into()),
                     agent: Some("codex".into()),
                     title: Some("Codex".into()),
+                    terminal_title: Some("Codex — Review".into()),
+                    terminal_title_stripped: Some("Codex - Review".into()),
                     display_agent: Some("Codex".into()),
                     agent_status: AgentStatus::Working,
                     screen_detection_skipped: false,
-                    custom_status: Some("reviewing".into()),
                     state_labels: HashMap::from([("phase".into(), "review".into())]),
+                    tokens: HashMap::from([("issue".into(), "HERDR-75".into())]),
                     agent_session: None,
                     workspace_id: "w_1".into(),
                     tab_id: "t_1".into(),
                     pane_id: "p_1".into(),
                     focused: true,
+                    launch_pending: false,
+                    interactive_ready: true,
+                    state_change_seq: 12,
                     cwd: Some("/work/herdr".into()),
                     foreground_cwd: Some("/work/herdr".into()),
                     revision: 7,
@@ -557,6 +651,31 @@ fn session_snapshot_request_and_response_round_trip() {
     assert!(json.contains("\"type\":\"session_snapshot\""));
     let restored: SuccessResponse = serde_json::from_str(&json).unwrap();
     assert_eq!(restored, response);
+}
+
+#[test]
+fn protocol_16_pane_snapshot_defaults_protocol_17_fields() {
+    let pane: PaneInfo = serde_json::from_value(serde_json::json!({
+        "pane_id": "p_1",
+        "terminal_id": "term_1",
+        "workspace_id": "w_1",
+        "tab_id": "t_1",
+        "focused": true,
+        "agent": "codex",
+        "agent_status": "working",
+        "custom_status": "running tests",
+        "state_labels": {"working": "running tests"},
+        "revision": 7
+    }))
+    .unwrap();
+
+    assert_eq!(pane.terminal_title, None);
+    assert_eq!(pane.terminal_title_stripped, None);
+    assert!(pane.tokens.is_empty());
+    assert_eq!(
+        pane.state_labels.get("working").map(String::as_str),
+        Some("running tests")
+    );
 }
 
 #[test]
@@ -587,6 +706,7 @@ fn worktree_request_and_response_round_trip() {
                 tab_count: 1,
                 active_tab_id: "w_1:1".into(),
                 agent_status: AgentStatus::Unknown,
+                tokens: HashMap::new(),
                 worktree: Some(WorkspaceWorktreeInfo {
                     repo_key: "/repo/herdr/.git".into(),
                     repo_name: "herdr".into(),
@@ -615,10 +735,12 @@ fn worktree_request_and_response_round_trip() {
                 label: None,
                 agent: None,
                 title: None,
+                terminal_title: None,
+                terminal_title_stripped: None,
                 display_agent: None,
                 agent_status: AgentStatus::Unknown,
-                custom_status: None,
                 state_labels: HashMap::new(),
+                tokens: HashMap::new(),
                 agent_session: None,
                 scroll: None,
                 revision: 0,
@@ -670,6 +792,7 @@ fn worktree_lifecycle_events_round_trip() {
         tab_count: 1,
         active_tab_id: "w_2:1".into(),
         agent_status: AgentStatus::Unknown,
+        tokens: HashMap::new(),
         worktree: Some(WorkspaceWorktreeInfo {
             repo_key: "/repo/herdr/.git".into(),
             repo_name: "herdr".into(),
@@ -782,6 +905,7 @@ fn plugin_link_list_unlink_round_trip() {
             platforms: None,
             command: vec!["bun".into(), "install".into()],
         }],
+        startup: vec![],
         actions: vec![PluginManifestAction {
             id: "bootstrap".into(),
             title: "Bootstrap worktree".into(),
@@ -801,6 +925,8 @@ fn plugin_link_list_unlink_round_trip() {
             description: None,
             platforms: None,
             placement: PluginPanePlacement::Overlay,
+            width: None,
+            height: None,
             command: vec!["bun".into(), "run".into(), "board.ts".into()],
         }],
         link_handlers: vec![PluginManifestLinkHandler {
@@ -932,10 +1058,12 @@ fn create_response_round_trips_with_root_pane() {
                 label: None,
                 agent: None,
                 title: None,
+                terminal_title: None,
+                terminal_title_stripped: None,
                 display_agent: None,
                 agent_status: AgentStatus::Unknown,
-                custom_status: None,
                 state_labels: HashMap::new(),
+                tokens: HashMap::new(),
                 agent_session: None,
                 scroll: None,
                 revision: 0,
@@ -1047,6 +1175,8 @@ fn plugin_pane_open_request_round_trips() {
             plugin_id: "example.board".into(),
             entrypoint: "board".into(),
             placement: Some(PluginPanePlacement::Zoomed),
+            width: None,
+            height: None,
             workspace_id: None,
             target_pane_id: Some("1-1".into()),
             direction: Some(SplitDirection::Right),

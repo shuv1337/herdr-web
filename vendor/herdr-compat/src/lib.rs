@@ -1,4 +1,4 @@
-#![allow(dead_code, deprecated)]
+#![allow(dead_code, deprecated, private_interfaces)]
 
 pub mod agent_resume;
 pub mod api;
@@ -7,6 +7,7 @@ pub mod config;
 pub mod input;
 pub mod ipc;
 pub mod logging;
+mod popup_size;
 pub mod protocol;
 pub mod raw_input;
 pub mod server;

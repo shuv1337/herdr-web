@@ -109,9 +109,9 @@ tokens, or other data collection/storage behavior changes.
 - Node.js 22 or newer
 - npm
 
-The project targets iOS 15.0 and newer. A running protocol-`16` Herdr release (`v0.7.2` through
-`v0.7.4`) is needed for runtime smoke testing, but not for compiling the simulator app. Herdr
-`v0.7.5` uses protocol `17`, which this vendored bridge does not yet support.
+The project targets iOS 15.0 and newer. A running Herdr release using protocol `16` or `17`
+(`v0.7.2` through `v0.7.5`) is needed for runtime smoke testing, but not for compiling the
+simulator app.
 
 ## Build Commands
 
@@ -190,7 +190,7 @@ permission handling, or App Store readiness.
 
 On a trusted LAN:
 
-1. Start or attach a protocol-`16` Herdr release (`v0.7.2` through `v0.7.4`).
+1. Start or attach a supported Herdr release (`v0.7.2` through `v0.7.5`).
 2. Start the bridge with `--allow-origin capacitor://localhost` and, for a DNS backend, the required
    `--allow-host` value.
 3. Run `npm run ios:sync`, open the Xcode project, and launch the `App` scheme on both an iPhone and

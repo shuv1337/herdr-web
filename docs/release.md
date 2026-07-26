@@ -117,7 +117,7 @@ before defining iOS release packaging.
 
 ## Browser Smoke
 
-Start or attach a Herdr `v0.7.2` or newer session:
+Start or attach a supported Herdr session (`v0.7.2` through `v0.7.5`):
 
 ```bash
 herdr

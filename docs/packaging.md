@@ -4,8 +4,9 @@
 contains an iOS shell, but its current unsigned Simulator app is a validation output rather than a
 release artifact.
 
-The desktop tarball does not include Herdr itself. Users still need a running Herdr `v0.7.2` or
-newer session or daemon; the bundled bridge connects to the normal Herdr socket.
+The desktop tarball does not include Herdr itself. Users still need a running protocol-`16` or
+protocol-`17` Herdr session or daemon (`v0.7.2` through `v0.7.5`); the bundled bridge connects to
+the normal Herdr socket.
 
 ## Release Artifacts
 
@@ -149,7 +150,7 @@ the Simulator runtime, and is not an installable iPhone or iPad distribution pac
 
 ## User Quick Start From Tarball
 
-Start or attach Herdr `v0.7.2` or newer first:
+Start or attach a supported Herdr release (`v0.7.2` through `v0.7.5`) first:
 
 ```bash
 herdr

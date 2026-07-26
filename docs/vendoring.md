@@ -32,7 +32,7 @@ The browser app is not vendored into Herdr. It lives at `web/`, and `herdr-web-b
 ## Current Reference
 
 - Upstream checkout: a clean Herdr source checkout outside this repository
-- Upstream release baseline: `v0.7.2`
+- Upstream release baseline: `v0.7.5`
 
 Use the upstream checkout as an external reference for audits and refreshes. It is not required to
 build `herdr-web`.
@@ -86,17 +86,22 @@ src/api/schema/*.rs        -> vendor/herdr-compat/src/api/schema/*.rs
 src/protocol/wire.rs       -> vendor/herdr-compat/src/protocol/wire.rs
 src/ipc.rs                 -> vendor/herdr-compat/src/ipc.rs
 src/logging.rs             -> vendor/herdr-compat/src/logging.rs
+src/popup_size.rs          -> vendor/herdr-compat/src/popup_size.rs
 src/server/socket_paths.rs -> vendor/herdr-compat/src/server/socket_paths.rs
 ```
 
 3. Preserve intentional local adaptations:
 
-- `ApiClient` takes concrete socket paths; it must not know bridge session rules.
+- `ApiClient` takes concrete socket paths; it must not know bridge session rules. It also retains
+  bridge-required subscription streaming, timeout-safe partial-line buffering, and bounded status
+  timeouts.
 - `logging::init_file_logging` takes a concrete directory from the bridge.
 - socket path helpers derive paths from supplied overrides/defaults; bridge session resolution stays
   in `bridge/src/session.rs`.
 - `tabs.rs` and `workspaces.rs` keep bridge-internal clear-name sentinel fields; the bridge
   substitutes concrete default labels before forwarding rename requests to Herdr.
+- `popup_size.rs` is a narrow compatibility dependency required by the `v0.7.5` plugin pane schema.
+  Its presence does not expose plugin popup commands through the bridge's browser allow-list.
 - `protocol.rs` and schema tests include bridge fixture tests for the reviewed protocol/schema
   baseline.
 
@@ -130,10 +135,25 @@ the refit button after changing browser sizes.
 
 ## Compatibility Policy
 
-The bridge pings Herdr's status API at startup and requires daemon protocol `16` or newer. The
-`v0.7.2` baseline provides the native `session.snapshot` bootstrap API used by `/api/snapshot`, so
-older daemons are rejected before serving the web app. This is not a complete stability guarantee
-because the bridge mirrors private APIs.
+The bridge pings Herdr's status API at startup and currently accepts daemon protocols `16`–`17`.
+Protocol `16` corresponds to Herdr `v0.7.2` through `v0.7.4`; protocol `17` corresponds to Herdr
+`v0.7.5`. The `v0.7.2` floor provides the native `session.snapshot` bootstrap API used by
+`/api/snapshot`, so older daemons are rejected before serving the web app. Protocols newer than `17`
+are rejected until the vendored private APIs are reviewed and refreshed. This is not a complete
+stability guarantee because the bridge mirrors private APIs.
+
+Herdr `v0.7.5` increments the terminal protocol constant from `16` to `17`, but its upstream
+`src/protocol/wire.rs` message body is otherwise unchanged from `v0.7.2`. The bridge therefore uses
+the daemon-advertised protocol version in the terminal handshake rather than forcing the vendored
+maximum, allowing the same attach implementation to work with both supported versions.
+
+The private JSON API did change in `v0.7.5`. In particular, `agent.start` has a different request
+shape, so argv/env-based launcher preset tabs and splits use `layout.apply`, whose command leaf
+semantics work across protocols `16` and `17`. The bridge also requests
+`workspace.metadata_updated` and `pane.updated` subscriptions only from protocol-`17` daemons.
+Herdr `v0.7.5` removed `custom_status` from its normalized schema; the bridge does not restore it to
+the vendored types, but preserves the optional raw field when a protocol-`16` live activity event
+contains it.
 
 When updating Herdr:
 

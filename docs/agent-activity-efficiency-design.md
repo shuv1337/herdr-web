@@ -35,6 +35,13 @@ worktree structural events only so it can tell the activity watcher when the sub
 need to be rebuilt. The activity watcher compares the new sorted pane IDs with the currently
 subscribed IDs and keeps the existing subscription when the pane set is unchanged.
 
+On protocol `17`, the browser-facing `/ws/events` subscription also includes the metadata-only
+`pane.updated` and `workspace.metadata_updated` events so terminal titles and metadata tokens stay
+fresh. The activity structural watcher does not subscribe to them, and they never trigger an
+activity resubscribe, because they cannot change the pane set. Browsers coalesce the snapshot
+refreshes for these events behind a short delay so a busy session emitting frequent title updates
+does not produce a snapshot refetch per event.
+
 ```mermaid
 flowchart LR
   subgraph Herdr["Herdr daemon"]
@@ -79,7 +86,7 @@ Normal activity messages are full replacements for the pane agent presentation f
   "agent": "codex",
   "title": "Reviewing changes",
   "display_agent": "Codex",
-  "custom_status": "running tests",
+  "custom_status": null,
   "state_labels": { "working": "Running" }
 }
 ```
@@ -87,6 +94,13 @@ Normal activity messages are full replacements for the pane agent presentation f
 Nullable presentation fields are serialized explicitly as `null` when absent, and `state_labels` is
 always an object. That keeps browser patching simple: the message replaces the pane's current agent
 presentation state instead of merging sparse partial fields.
+
+Herdr `v0.7.5` removed `custom_status` from its normalized pane and activity schemas. The bridge
+retains a nullable `custom_status` field in its web-facing activity message only as a protocol-`16`
+compatibility shim: when an older supported daemon includes that field in a live event, the bridge
+preserves it before decoding the normalized event envelope. Protocol-`17` activity messages normally
+carry `null`, which clears any legacy value in the browser. The vendored `v0.7.5` schema does not
+reintroduce the removed field.
 
 If a browser activity receiver lags behind the bridge broadcast channel, the bridge sends:
 
@@ -134,7 +148,9 @@ On a valid `pane.agent_status_changed` message, the browser:
 
 - finds the pane by `pane_id`
 - verifies the pane still belongs to the reported `workspace_id`
-- replaces `agent_status`, `agent`, `title`, `display_agent`, `custom_status`, and `state_labels`
+- replaces `agent_status`, `agent`, `title`, `display_agent`, and `state_labels`
+- applies the nullable bridge compatibility `custom_status` value, preserving it whenever a live
+  event provides one (in practice only protocol-`16` daemons emit the field)
 - recomputes the affected workspace and tab aggregate statuses
 
 If the pane is missing or belongs to a different workspace, the browser does not create or move the

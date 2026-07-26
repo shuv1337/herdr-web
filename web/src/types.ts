@@ -9,6 +9,7 @@ export type WorkspaceInfo = {
   tab_count: number;
   active_tab_id: string;
   agent_status: AgentStatus;
+  tokens?: Record<string, string>;
   can_clear_name?: boolean;
 };
 
@@ -34,10 +35,13 @@ export type PaneInfo = {
   label?: string;
   agent?: string;
   title?: string;
+  terminal_title?: string;
+  terminal_title_stripped?: string;
   display_agent?: string;
   agent_status: AgentStatus;
   custom_status?: string;
   state_labels?: Record<string, string>;
+  tokens?: Record<string, string>;
   revision: number;
 };
 

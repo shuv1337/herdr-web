@@ -32,11 +32,11 @@ use tracing::{debug, info, warn};
 
 use herdr_compat::api::client::{ApiClient, ApiClientError};
 use herdr_compat::api::schema::{
-    AgentStartParams, AgentStatus, EmptyParams, EventsSubscribeParams, LayoutApplyParams,
-    LayoutExportParams, Method, PaneInfo, PaneLayoutSnapshot, PaneListParams, PaneMoveDestination,
-    PaneSplitParams, Request, ResponseResult, SessionSnapshot, SplitDirection, Subscription,
-    SubscriptionEventData, SubscriptionEventEnvelope, SubscriptionEventKind, TabCreateParams,
-    TabInfo, TabListParams, WorkspaceInfo,
+    AgentStatus, EmptyParams, EventsSubscribeParams, LayoutApplyParams, LayoutExportParams, Method,
+    PaneInfo, PaneLayoutSnapshot, PaneListParams, PaneMoveDestination, PaneSplitParams, Request,
+    ResponseResult, SessionSnapshot, SplitDirection, Subscription, SubscriptionEventData,
+    SubscriptionEventEnvelope, SubscriptionEventKind, TabCreateParams, TabInfo, TabListParams,
+    WorkspaceInfo,
 };
 use herdr_compat::protocol::{
     self, AttachScrollDirection, AttachScrollSource, ClientKeybindings, ClientLaunchMode,
@@ -1999,8 +1999,6 @@ fn launch_preset_blocking(
             }
             if preset.is_builtin_shell() {
                 launch_builtin_shell_split(api, preset, title, target_pane_id, direction)
-            } else if preset.agent_hint.is_some() {
-                launch_agent_split(api, preset, title, tab_id, direction)
             } else {
                 launch_layout_split(api, preset, title, tab_id, target_pane_id, direction)
             }
@@ -2083,46 +2081,6 @@ fn launch_builtin_shell_split(
         workspace_id: pane.workspace_id,
         tab_id: pane.tab_id,
         pane_id: pane.pane_id,
-    })
-}
-
-fn launch_agent_split(
-    api: &ApiClient,
-    preset: &ResolvedLauncherPreset,
-    title: &str,
-    tab_id: String,
-    direction: SplitDirection,
-) -> Result<LauncherPresetLaunchResponse, LauncherPresetError> {
-    let argv = preset
-        .argv
-        .clone()
-        .ok_or_else(|| LauncherPresetError::invalid("preset argv is required"))?;
-    let result = api_request(
-        api,
-        "herdr-web:launcher:agent-split",
-        Method::AgentStart(AgentStartParams {
-            name: title.into(),
-            cwd: preset.cwd.clone(),
-            workspace_id: None,
-            tab_id: Some(tab_id),
-            split: Some(direction),
-            focus: true,
-            argv,
-            env: preset.launch_env(),
-        }),
-    )
-    .map_err(|err| LauncherPresetError::launch_failed(err.to_string()))?;
-    let ResponseResult::AgentStarted { agent, .. } = result else {
-        return Err(LauncherPresetError::launch_failed(
-            "unexpected response for agent split launch",
-        ));
-    };
-    Ok(LauncherPresetLaunchResponse {
-        preset_id: preset.id.clone(),
-        title: title.into(),
-        workspace_id: agent.workspace_id,
-        tab_id: agent.tab_id,
-        pane_id: agent.pane_id,
     })
 }
 
@@ -3330,7 +3288,7 @@ async fn acquire_terminal_session(
             // gate keeps concurrent acquires for this terminal waiting; they
             // join the published session once it opens.
             let handshake = || -> Result<SharedTerminalSession, BridgeError> {
-                let protocol_version = terminal_attach_protocol(&state.api)?;
+                let protocol_version = current_daemon_protocol(&state.api)?;
                 let (output_tx, _) = tokio::sync::broadcast::channel(256);
                 let attach = open_terminal_attach(
                     state.client_socket_path.clone(),
@@ -3743,7 +3701,21 @@ fn structural_event_subscriptions() -> Vec<Subscription> {
     ]
 }
 
+fn browser_event_subscriptions(daemon_protocol: u32) -> Vec<Subscription> {
+    let mut subscriptions = structural_event_subscriptions();
+    if daemon_protocol >= 17 {
+        subscriptions.push(Subscription::WorkspaceMetadataUpdated {});
+        subscriptions.push(Subscription::PaneUpdated {});
+    }
+    subscriptions
+}
+
 fn activity_message_from_subscription_value(value: serde_json::Value) -> Option<ActivityMessage> {
+    let custom_status = value
+        .get("data")
+        .and_then(|data| data.get("custom_status"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string);
     let envelope: SubscriptionEventEnvelope = serde_json::from_value(value).ok()?;
     if envelope.event != SubscriptionEventKind::PaneAgentStatusChanged {
         return None;
@@ -3758,7 +3730,7 @@ fn activity_message_from_subscription_value(value: serde_json::Value) -> Option<
         agent: event.agent,
         title: event.title,
         display_agent: event.display_agent,
-        custom_status: event.custom_status,
+        custom_status,
         state_labels: event.state_labels,
     })
 }
@@ -3767,7 +3739,14 @@ fn is_structural_event_value(value: &serde_json::Value) -> bool {
     value
         .get("event")
         .and_then(serde_json::Value::as_str)
-        .is_some_and(|event| event != "pane.agent_status_changed")
+        .is_some_and(|event| {
+            // pane.updated and workspace.metadata_updated carry metadata-only
+            // changes (terminal titles, tokens); they never change pane
+            // membership, so they must not trigger an activity resubscribe.
+            event != "pane.agent_status_changed"
+                && event != "pane.updated"
+                && event != "workspace.metadata_updated"
+        })
 }
 
 fn drain_resubscribe_signals(resubscribe_rx: &mpsc::Receiver<()>) -> bool {
@@ -3789,10 +3768,11 @@ fn is_timeout_error(err: &ApiClientError) -> bool {
 fn open_event_subscription(
     api: ApiClient,
 ) -> Result<tokio::sync::mpsc::UnboundedReceiver<String>, BridgeError> {
+    let daemon_protocol = current_daemon_protocol(&api)?;
     let request = Request {
         id: "herdr-web:events".to_string(),
         method: Method::EventsSubscribe(EventsSubscribeParams {
-            subscriptions: structural_event_subscriptions(),
+            subscriptions: browser_event_subscriptions(daemon_protocol),
         }),
     };
     let (ack, mut stream) = api.subscribe_value(&request, None)?;
@@ -3922,6 +3902,19 @@ struct TerminalAttach {
     connection_closed: Arc<ConnectionClosed>,
 }
 
+fn terminal_hello(protocol_version: u32, cols: u16, rows: u16) -> ClientMessage {
+    ClientMessage::Hello {
+        version: protocol_version,
+        cols,
+        rows,
+        cell_width_px: 0,
+        cell_height_px: 0,
+        requested_encoding: RenderEncoding::TerminalAnsi,
+        keybindings: ClientKeybindings::Server,
+        launch_mode: ClientLaunchMode::TerminalAttach,
+    }
+}
+
 fn open_terminal_attach(
     client_socket_path: PathBuf,
     terminal_id: String,
@@ -3932,20 +3925,8 @@ fn open_terminal_attach(
     output_tx: tokio::sync::broadcast::Sender<TerminalOutput>,
 ) -> Result<TerminalAttach, BridgeError> {
     let mut stream = herdr_compat::ipc::connect_local_stream(&client_socket_path)?;
-    protocol::write_message(
-        &mut stream,
-        &ClientMessage::Hello {
-            version: protocol_version,
-            cols,
-            rows,
-            cell_width_px: 0,
-            cell_height_px: 0,
-            requested_encoding: RenderEncoding::TerminalAnsi,
-            keybindings: ClientKeybindings::Server,
-            launch_mode: ClientLaunchMode::TerminalAttach,
-        },
-    )
-    .map_err(|err| BridgeError::Protocol(err.to_string()))?;
+    protocol::write_message(&mut stream, &terminal_hello(protocol_version, cols, rows))
+        .map_err(|err| BridgeError::Protocol(err.to_string()))?;
 
     let welcome: ServerMessage = protocol::read_message(&mut stream, MAX_FRAME_SIZE)
         .map_err(|err| BridgeError::Protocol(err.to_string()))?;
@@ -4072,7 +4053,7 @@ fn shutdown_terminal_attach_stream(stream: &herdr_compat::ipc::LocalStream) {
     let _ = stream; // Named pipes tear down once both processes drop handles.
 }
 
-fn terminal_attach_protocol(api: &ApiClient) -> Result<u32, BridgeError> {
+fn current_daemon_protocol(api: &ApiClient) -> Result<u32, BridgeError> {
     daemon_protocol_from_status(api.status_with_timeout(DAEMON_STATUS_TIMEOUT)?)
 }
 
@@ -4838,8 +4819,40 @@ mod tests {
     }
 
     #[test]
-    fn structural_subscriptions_are_separate_from_activity_subscriptions() {
-        let subscriptions = structural_event_subscriptions();
+    fn web_snapshot_adapter_preserves_protocol_17_metadata() {
+        let mut native = test_session_snapshot();
+        native.workspaces[0]
+            .tokens
+            .insert("project".to_string(), "herdr".to_string());
+        native.panes[0].terminal_title = Some("Codex — Review".to_string());
+        native.panes[0].terminal_title_stripped = Some("Codex - Review".to_string());
+        native.panes[0]
+            .tokens
+            .insert("issue".to_string(), "HERDR-75".to_string());
+
+        let snapshot = web_snapshot_from_session_snapshot(native, None);
+
+        assert_eq!(
+            snapshot.workspaces[0]
+                .info
+                .tokens
+                .get("project")
+                .map(String::as_str),
+            Some("herdr")
+        );
+        assert_eq!(
+            snapshot.panes[0].terminal_title_stripped.as_deref(),
+            Some("Codex - Review")
+        );
+        assert_eq!(
+            snapshot.panes[0].tokens.get("issue").map(String::as_str),
+            Some("HERDR-75")
+        );
+    }
+
+    #[test]
+    fn protocol_16_browser_subscriptions_stay_backward_compatible() {
+        let subscriptions = browser_event_subscriptions(16);
 
         assert!(subscriptions
             .iter()
@@ -4860,6 +4873,32 @@ mod tests {
             subscription,
             Subscription::PaneAgentStatusChanged { .. }
         )));
+        assert!(!subscriptions
+            .iter()
+            .any(|subscription| matches!(subscription, Subscription::WorkspaceMetadataUpdated {})));
+        assert!(!subscriptions
+            .iter()
+            .any(|subscription| matches!(subscription, Subscription::PaneUpdated {})));
+    }
+
+    #[test]
+    fn protocol_17_browser_subscriptions_include_metadata_updates() {
+        let subscriptions = browser_event_subscriptions(17);
+
+        assert!(subscriptions
+            .iter()
+            .any(|subscription| matches!(subscription, Subscription::WorkspaceMetadataUpdated {})));
+        assert!(subscriptions
+            .iter()
+            .any(|subscription| matches!(subscription, Subscription::PaneUpdated {})));
+
+        let watcher_subscriptions = structural_event_subscriptions();
+        assert!(!watcher_subscriptions
+            .iter()
+            .any(|subscription| matches!(subscription, Subscription::WorkspaceMetadataUpdated {})));
+        assert!(!watcher_subscriptions
+            .iter()
+            .any(|subscription| matches!(subscription, Subscription::PaneUpdated {})));
     }
 
     #[test]
@@ -4898,10 +4937,42 @@ mod tests {
     }
 
     #[test]
+    fn activity_message_preserves_protocol_16_custom_status() {
+        let message = activity_message_from_subscription_value(serde_json::json!({
+            "event": "pane.agent_status_changed",
+            "data": {
+                "pane_id": "pane-1",
+                "workspace_id": "workspace-1",
+                "agent_status": "working",
+                "agent": "codex",
+                "custom_status": "running tests",
+                "state_labels": {}
+            }
+        }))
+        .unwrap();
+
+        assert!(matches!(
+            message,
+            ActivityMessage::PaneAgentStatusChanged {
+                custom_status: Some(ref status),
+                ..
+            } if status == "running tests"
+        ));
+    }
+
+    #[test]
     fn structural_event_values_trigger_activity_resubscribe() {
         assert!(is_structural_event_value(&serde_json::json!({
             "event": "pane.created",
             "data": { "pane_id": "pane-1" }
+        })));
+        assert!(!is_structural_event_value(&serde_json::json!({
+            "event": "pane.updated",
+            "data": { "pane": { "pane_id": "pane-1" } }
+        })));
+        assert!(!is_structural_event_value(&serde_json::json!({
+            "event": "workspace.metadata_updated",
+            "data": { "workspace": { "workspace_id": "workspace-1" } }
         })));
         assert!(!is_structural_event_value(&serde_json::json!({
             "event": "pane.agent_status_changed",
@@ -4911,7 +4982,7 @@ mod tests {
 
     fn test_session_snapshot() -> SessionSnapshot {
         SessionSnapshot {
-            version: "0.7.2".to_string(),
+            version: "0.7.5".to_string(),
             protocol: PROTOCOL_VERSION,
             focused_workspace_id: Some("workspace-1".to_string()),
             focused_tab_id: Some("tab-1".to_string()),
@@ -4958,6 +5029,7 @@ mod tests {
             tab_count,
             active_tab_id: active_tab_id.to_string(),
             agent_status: AgentStatus::Idle,
+            tokens: HashMap::new(),
             worktree: None,
         }
     }
@@ -5045,10 +5117,12 @@ mod tests {
             label: None,
             agent: None,
             title: None,
+            terminal_title: None,
+            terminal_title_stripped: None,
             display_agent: None,
             agent_status: AgentStatus::Idle,
-            custom_status: None,
             state_labels: HashMap::new(),
+            tokens: HashMap::new(),
             agent_session: None,
             scroll: None,
             revision: 1,
@@ -5699,11 +5773,24 @@ mod tests {
     }
 
     #[test]
+    fn terminal_hello_uses_negotiated_protocol_16_or_17() {
+        for protocol in [16, 17] {
+            assert!(matches!(
+                terminal_hello(protocol, 80, 24),
+                ClientMessage::Hello {
+                    version,
+                    cols: 80,
+                    rows: 24,
+                    ..
+                } if version == protocol
+            ));
+        }
+    }
+
+    #[test]
     fn daemon_status_protocol_accepts_supported_range() {
-        assert_eq!(
-            daemon_protocol_from_status(runtime_status(PROTOCOL_VERSION)).unwrap(),
-            PROTOCOL_VERSION
-        );
+        assert_eq!(daemon_protocol_from_status(runtime_status(16)).unwrap(), 16);
+        assert_eq!(daemon_protocol_from_status(runtime_status(17)).unwrap(), 17);
     }
 
     #[test]

@@ -18,6 +18,7 @@ required=(
   "$COMPAT/src/api/schema"
   "$COMPAT/src/ipc.rs"
   "$COMPAT/src/logging.rs"
+  "$COMPAT/src/popup_size.rs"
   "$COMPAT/src/protocol.rs"
   "$COMPAT/src/protocol/wire.rs"
   "$COMPAT/src/server/socket_paths.rs"
@@ -100,6 +101,7 @@ if [[ -n "${HERDR_SRC:-}" ]]; then
     esac
     compare_exact "src/api/schema/$file_name" "src/api/schema/$file_name"
   done < <(find "$HERDR_SRC/src/api/schema" -maxdepth 1 -type f -name '*.rs' -print0)
+  compare_exact "src/popup_size.rs" "src/popup_size.rs"
   compare_wire_body
 
   echo "Herdr compatibility vendor layout and HERDR_SRC drift checks passed"
